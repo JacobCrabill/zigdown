@@ -863,6 +863,14 @@ test fetchFile {
     fetchFile(std.testing.allocator, url, &buffer.writer) catch return error.SkipZigTest;
 }
 
+pub fn trimLine(line: []const u8) []const u8 {
+    return std.mem.trim(u8, line, " \r\n");
+}
+
+pub fn trimLineRight(line: []const u8) []const u8 {
+    return std.mem.trimRight(u8, line, " \r\n");
+}
+
 ////////////////////////////////////////////////////////////////////////////////
 // Unit Tests
 ////////////////////////////////////////////////////////////////////////////////

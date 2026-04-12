@@ -7,6 +7,7 @@ const leaves = @import("../ast/leaves.zig");
 const inls = @import("../ast/inlines.zig");
 const utils = @import("../utils.zig");
 const theme = @import("../theme.zig");
+const yaml = @import("../yaml.zig");
 
 const cons = @import("../console.zig");
 const debug = @import("../debug.zig");
@@ -434,7 +435,7 @@ pub const FormatRenderer = struct {
         self.renderBegin();
 
         if (doc.content.Document.frontmatter) |matter| {
-            const text = try frontmatter.emitYamlDocumentAlloc(self.alloc, &matter.document);
+            const text = try yaml.emitYamlDocumentAlloc(self.alloc, &matter.document);
             defer self.alloc.free(text);
 
             self.write("---");

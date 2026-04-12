@@ -254,7 +254,7 @@ fn convertSourceLineMapToTable(lua: ?*LuaState, line_map: []const usize) void {
     }
 }
 
-fn pushFrontmatterNode(lua: ?*LuaState, node: *const zd.frontmatter.Node) void {
+fn pushFrontmatterNode(lua: ?*LuaState, node: *const zd.yaml.Node) void {
     switch (node.*) {
         .null => pushLuaString(lua, "null"),
         .bool => |value| c.lua_pushboolean(lua, if (value.value) 1 else 0),
