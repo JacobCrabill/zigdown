@@ -60,7 +60,9 @@ pub fn main(init: std.process.Init) !void {
             .canary = 0xc3a701ba,
             .check_write_after_free = true,
         });
-        std.testing.io_instance = .init(std.testing.allocator, .{});
+        // Pass along the process environment so that tests which spawn child
+        // processes (e.g. a compiler) get a usable one
+        std.testing.io_instance = .init(std.testing.allocator, .{ .environ = init.minimal.environ });
         const result = t.func();
         std.testing.io_instance.deinit();
         current_test = null;

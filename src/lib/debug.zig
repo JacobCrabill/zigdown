@@ -20,8 +20,8 @@ var stream: ?*std.Io.Writer = null;
 var file_stream: std.Io.File.Writer = undefined;
 var write_buf: [1024]u8 = undefined;
 
-/// Global IO instance.
-var g_io: std.Io = undefined;
+/// Global IO instance; null until init() is called.
+var g_io: ?std.Io = null;
 
 /// Discarding writer to silently drop all log messages.
 /// Useful in WASM environments or other bare-metal envs without libc, stderr, etc.
@@ -43,12 +43,13 @@ pub fn getStream() *std.Io.Writer {
         return s;
     } else {
         @branchHint(.cold);
-        if (!wasm.is_wasm) {
-            file_stream = std.Io.File.stderr().writer(g_io, &write_buf);
+        if (!wasm.is_wasm and g_io != null) {
+            file_stream = std.Io.File.stderr().writer(g_io.?, &write_buf);
             stream = &file_stream.interface;
             return stream.?;
         } else {
-            // In WASM, fall back to discarding writer
+            // In WASM, or before init() gives us an Io instance to write with,
+            // fall back to the discarding writer
             stream = &discarding_writer.writer;
             return stream.?;
         }

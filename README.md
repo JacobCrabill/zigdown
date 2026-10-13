@@ -166,10 +166,77 @@ The Zigdown cli tool can also download and install parsers for you. For example,
 and install the C and C++ parsers and their highlight queries:
 
 ```bash
-zigdown install-parsers c,cpp # Assumes both exist at github.com/tree-sitter on the 'master' branch
-zigdown install-parsers maxxnino:zig  # Specify the Github user; still assumes the 'master' branch
-zigdown install-parsers tree-sitter:master:rust # Specify Github user, branch, and language
+zigdown install-parsers c,cpp # Assumes both exist at github.com/tree-sitter
+zigdown install-parsers maxxnino:zig  # Specify the Github user
+zigdown install-parsers tree-sitter:master:rust # Specify Github user, git ref, and language
 ```
+
+The git ref may be a branch, a tag, or a commit SHA. If it is omitted, the repo's `master` branch is
+tried first, then `main`.
+
+#### Other Git Hosts
+
+Any entry of the list may instead be a full repo URL, which is how to install from a host other than
+Github. The language is taken from the repo name, and `@<git-ref>` / `#<language>` override the ref
+and the language:
+
+```bash
+zigdown install-parsers https://codeberg.org/unremarkable/tree-sitter-asdl
+zigdown install-parsers https://gitlab.com/magus/tree-sitter-cabal@main
+zigdown install-parsers https://git.example.com/team/my-grammar#mylang
+zigdown install-parsers git@git.example.com:team/tree-sitter-foo  # cloned over SSH
+```
+
+For the shorter `<user>:<lang>` form, `--provider` selects the host and `--host` points at a
+self-hosted server:
+
+```bash
+zigdown install-parsers --provider codeberg user:nim
+zigdown install-parsers --provider gitlab magus:cabal
+zigdown install-parsers --provider forgejo --host git.example.com team:foo
+```
+
+`--provider` is one of `github` (the default), `gitlab`, `gitea`, `forgejo`, `codeberg`,
+`sourcehut`, or `auto`. All it really selects is the provider's default host and the layout of the
+source archive URL, of which there are only two:
+
+| Provider | Source archive URL |
+| --- | --- |
+| Github, Gitea, Forgejo, Codeberg, sourcehut | `<repo-url>/archive/<ref>.tar.gz` |
+| Gitlab | `<repo-url>/-/archive/<ref>.tar.gz` |
+
+For a full URL, the host implies the provider, and `--provider` overrides that guess. An unrecognized
+(i.e. self-hosted) host means `auto`, which tries both layouts, so naming the provider is only ever
+an optimization.
+
+If no source archive can be fetched — or the URL isn't HTTP(S) at all — the repo is cloned with
+`git clone --depth 1` instead. That is what covers private repos and servers that don't serve
+archives, since git has your credentials and zigdown doesn't. Only that fallback path needs `git`
+installed.
+
+Parser repos don't all follow the same layout, so each step of the install falls back to searching
+the downloaded repo:
+
+- The parser sources are looked for at `src/`, `<lang>/src/`, `parser/src/`, `parser/`, and the repo
+  root, then anywhere in the repo containing a `parser.c`. Every C/C++ file next to `parser.c` is
+  compiled, which picks up the external scanner (`scanner.c`, `scanner.cc`, ...) if the grammar has
+  one.
+- The include directory is the one containing `tree_sitter/parser.h`; if the repo doesn't vendor that
+  header, the system's copy is used.
+- The library is built by running `make install` when the repo has a Makefile, falling back to
+  invoking a C compiler directly (`$CC` / `$CXX`, then `cc`, `gcc`, `clang`, and `zig cc`).
+- The highlights query is looked for at `queries/highlights.scm`, `queries/<lang>/highlights.scm`,
+  `<lang>/queries/highlights.scm`, and a few other common spots, then anywhere in the repo.
+
+The parser libraries are installed to `$TS_CONFIG_DIR/lib` and the queries to
+`$TS_CONFIG_DIR/queries`. Because the libraries are loaded with `dlopen` at render time, the library
+directory must be in your `$LD_LIBRARY_PATH`:
+
+```bash
+export LD_LIBRARY_PATH=${LD_LIBRARY_PATH}:${HOME}/.config/tree-sitter/lib
+```
+
+Failures are reported per language, and one failed parser doesn't stop the rest of the list.
 
 ### Installing Parsers Manually
 
@@ -195,8 +262,8 @@ export LD_LIBRARY_PATH=${LD_LIBRARY_PATH}:${HOME}/.local/lib/
 ```
 
 In addition to having the parser libraries available for `dlopen`, you will also need the highlight
-queries. For this, use the provided bash script `./tools/fetch_queries.sh`. This will install the
-queries to `$TS_CONFIG_DIR/queries`, which defaults to `$HOME/.config/tree-sitter/queries`.
+queries, installed as `$TS_CONFIG_DIR/queries/highlights-<lang>.scm` (`$TS_CONFIG_DIR` defaults to
+`$HOME/.config/tree-sitter/`). A repo's `queries/highlights.scm` can simply be copied there.
 
 ## Neovim Integration
 

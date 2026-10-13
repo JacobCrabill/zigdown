@@ -1280,7 +1280,7 @@ pub const ConsoleRenderer = struct {
             var writer = std.Io.Writer.Allocating.init(self.alloc);
             defer writer.deinit();
 
-            utils.fetchFile(self.io, self.alloc, image.src, &writer.writer) catch |err| {
+            utils.fetchFile(self.io, self.alloc, image.src, &writer.writer, .{}) catch |err| {
                 debug.print("Error fetching '{s}': {any}\n", .{ image.src, err });
                 break :blk;
             };

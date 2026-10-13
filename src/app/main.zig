@@ -37,11 +37,7 @@ const Flags = struct {
 
         present: cli.PresentCmdOpts,
 
-        install_parsers: struct {
-            positional: struct {
-                parser_list: []const u8,
-            },
-        },
+        install_parsers: cli.InstallParsersCmdOpts,
 
         pub const descriptions = .{
             .console = "Render a document as console output (ANSI escaped text)",
@@ -55,10 +51,14 @@ const Flags = struct {
             .serve = "Serve up documents from a directory to a localhost HTTP server",
             .present = "Present a set of Markdown files as an in-terminal presentation",
             .install_parsers =
-            \\Install one or more TreeSitter language parsers from Github.
-            \\Comma-separated list of <lang>, <github_user>:<lang>, or <user>:<branch>:<lang>.
-            \\Example: "cpp,tree-sitter:rust,maxxnino:master:zig".
-            \\Requires 'make' and 'gcc'.
+            \\Install one or more TreeSitter language parsers from a git host.
+            \\Comma-separated list of <lang>, <user>:<lang>, <user>:<git-ref>:<lang>,
+            \\or a full repo URL of the form <url>[@<git-ref>][#<lang>].
+            \\Example: "cpp,maxxnino:zig,https://codeberg.org/user/tree-sitter-nim".
+            \\Short entries default to github.com; use --provider/--host for others.
+            \\The git ref may be a branch, tag, or commit; if omitted, the repo's
+            \\'master' branch is tried first, then 'main'.
+            \\Requires a C compiler; 'make' is used if the repo provides a Makefile.
             ,
         };
     },
@@ -131,29 +131,9 @@ pub fn main(init: std.process.Init) !void {
             std.process.exit(0);
         },
         .install_parsers => |ip_opts| {
-            zd.ts_queries.init(io, alloc);
-            defer zd.ts_queries.deinit();
-
-            var langs = std.mem.tokenizeScalar(u8, ip_opts.positional.parser_list, ',');
-            while (langs.next()) |lang| {
-                var user: []const u8 = "tree-sitter";
-                var git_ref: []const u8 = "master";
-                var language: []const u8 = lang;
-
-                // Check if the positional argument is a single language or a user:language pair
-                if (std.mem.indexOfScalar(u8, lang, ':')) |i| {
-                    std.debug.assert(i + 1 < lang.len);
-                    user = lang[0..i];
-                    language = lang[i + 1 ..];
-                    if (std.mem.indexOfScalar(u8, lang[i + 1 ..], ':')) |j| {
-                        const split = i + 1 + j;
-                        git_ref = lang[i + 1 .. split];
-                        language = lang[split + 1 ..];
-                    }
-                }
-                try zd.ts_queries.fetchParserRepo(language, user, git_ref);
-            }
-            std.process.exit(0);
+            const code = handleInstallParsers(io, alloc, ip_opts);
+            zd.debug.flush();
+            std.process.exit(code);
         },
     }
 }
@@ -303,4 +283,82 @@ pub fn handlePresent(
 
     // Clear the screen one last time _after_ the RawTTY deinits
     _ = try stdout.write(zd.cons.clear_screen);
+}
+
+/// Download, build, and install one or more TreeSitter parsers.
+/// Returns the process exit code; failing one parser doesn't stop the rest.
+fn handleInstallParsers(io: std.Io, alloc: std.mem.Allocator, opts: cli.InstallParsersCmdOpts) u8 {
+    // Share the debug stream so that our summary lines stay in order with the
+    // progress messages logged from ts_queries
+    const stdout: *std.Io.Writer = zd.debug.getStream();
+    defer stdout.flush() catch {};
+
+    zd.ts_queries.init(io, alloc);
+    defer zd.ts_queries.deinit();
+
+    const lib_dir: ?[]const u8 = zd.ts_queries.getTsLibDir() catch null;
+    defer if (lib_dir) |dir| zd.ts_queries.free(dir);
+
+    var n_failed: usize = 0;
+    var n_installed: usize = 0;
+
+    var specs = std.mem.tokenizeScalar(u8, opts.positional.parser_list, ',');
+    while (specs.next()) |entry| {
+        const source = cli.parseParserSpec(alloc, entry, opts) catch |err| {
+            cons.printColor(stdout, .Red, "✘ '{s}': {s}\n", .{ entry, cli.parserSpecError(err) });
+            n_failed += 1;
+            continue;
+        };
+        defer alloc.free(source.repo_url);
+
+        const report = zd.ts_queries.fetchParserRepo(source) catch |err| {
+            cons.printColor(stdout, .Red, "✘ {s}: {s}\n", .{ source.language, @errorName(err) });
+            n_failed += 1;
+            continue;
+        };
+        defer report.deinit();
+
+        n_installed += 1;
+        cons.printColor(stdout, .Green, "✔ {s}: ", .{source.language});
+        stdout.print("{s} (ref '{s}', built by {s})\n", .{
+            report.library,
+            report.git_ref,
+            switch (report.built_by) {
+                .make => "make",
+                .compiler => "compiler",
+            },
+        }) catch {};
+
+        if (report.grammar_name) |name| {
+            cons.printColor(stdout, .Yellow, "  Tag code blocks with '{s}' to use this parser\n", .{name});
+        }
+
+        if (!report.query_installed) {
+            cons.printColor(stdout, .Yellow, "  No highlights query found; {s} code blocks will not be highlighted\n", .{source.language});
+        }
+    }
+
+    // The parsers are loaded with dlopen() at render time, so they're only of
+    // use if the dynamic loader can actually find them
+    if (n_installed > 0) {
+        if (lib_dir) |dir| {
+            if (!inLibraryPath(dir)) {
+                cons.printColor(stdout, .Yellow, "\nWARNING: {s} is not in $LD_LIBRARY_PATH; add it to load the parsers:\n", .{dir});
+                stdout.print("  export LD_LIBRARY_PATH=${{LD_LIBRARY_PATH}}:{s}\n", .{dir}) catch {};
+            }
+        }
+    }
+
+    return if (n_failed > 0) 1 else 0;
+}
+
+/// Check whether the given directory is in $LD_LIBRARY_PATH
+fn inLibraryPath(dir: []const u8) bool {
+    const value = std.mem.span(std.c.getenv("LD_LIBRARY_PATH") orelse return false);
+    var paths = std.mem.tokenizeScalar(u8, value, ':');
+    while (paths.next()) |path| {
+        const trimmed = std.mem.trimEnd(u8, path, "/");
+        if (std.mem.eql(u8, trimmed, std.mem.trimEnd(u8, dir, "/"))) return true;
+    }
+    return false;
 }

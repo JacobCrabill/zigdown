@@ -844,9 +844,21 @@ pub fn readFile(io: std.Io, alloc: Allocator, cwd: std.Io.Dir, file_path: []cons
     return try fr.interface.allocRemaining(alloc, .unlimited);
 }
 
+pub const FetchOptions = struct {
+    /// Log any failure at the 'error' level. Set this false when a failure is
+    /// expected and reported by the caller, e.g. when probing several URLs.
+    log_errors: bool = true,
+};
+
 /// Fetch a remote file from an HTTP server at the given URL.
 /// Caller owns the returned memory.
-pub fn fetchFile(io: std.Io, alloc: Allocator, url_s: []const u8, writer: *std.Io.Writer) !void {
+pub fn fetchFile(
+    io: std.Io,
+    alloc: Allocator,
+    url_s: []const u8,
+    writer: *std.Io.Writer,
+    opts: FetchOptions,
+) !void {
     var client = std.http.Client{ .io = io, .allocator = alloc };
     defer client.deinit();
 
@@ -858,17 +870,17 @@ pub fn fetchFile(io: std.Io, alloc: Allocator, url_s: []const u8, writer: *std.I
         .headers = .{ .authorization = .omit },
         .response_writer = writer,
     }) catch |err| {
-        log.err("Error fetching {s}: {any}", .{ url_s, err });
+        if (opts.log_errors) log.err("Error fetching {s}: {any}", .{ url_s, err });
         return err;
     };
 
     if (status.status != .ok) {
-        log.err("Error fetching {s} (!ok)", .{url_s});
+        if (opts.log_errors) log.err("Error fetching {s} ({t})", .{ url_s, status.status });
         return error.NoReply;
     }
 
     if (writer.buffered().len == 0) {
-        log.err("Error fetching {s} (no bytes returned)", .{url_s});
+        if (opts.log_errors) log.err("Error fetching {s} (no bytes returned)", .{url_s});
         return error.NoReply;
     }
 }
@@ -878,7 +890,7 @@ test fetchFile {
     const url = "https://picsum.photos/id/237/200/300";
     var buffer = std.Io.Writer.Allocating.init(std.testing.allocator);
     defer buffer.deinit();
-    fetchFile(std.testing.io, std.testing.allocator, url, &buffer.writer) catch return error.SkipZigTest;
+    fetchFile(std.testing.io, std.testing.allocator, url, &buffer.writer, .{}) catch return error.SkipZigTest;
 }
 
 ////////////////////////////////////////////////////////////////////////////////
