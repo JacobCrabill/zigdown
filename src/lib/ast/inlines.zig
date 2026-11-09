@@ -131,6 +131,7 @@ pub const Link = struct {
     url: []const u8,
     text: std.ArrayList(Text) = .empty,
     heap_url: bool = false, // Whether the URL string has been Heap-allocated
+    style: TextStyle = .{}, // The style of the surrounding text (inherited by 'text')
 
     pub fn init(alloc: Allocator) Link {
         return .{
@@ -165,6 +166,7 @@ pub const Codespan = struct {
     const Self = @This();
     alloc: ?Allocator = null,
     text: []const u8 = "",
+    style: TextStyle = .{}, // The style of the surrounding text (e.g. bold)
 
     pub fn deinit(self: *Self) void {
         if (self.alloc) |alloc| {
@@ -182,6 +184,7 @@ pub const Image = struct {
     kind: Kind = .local, // Local file, or web URL
     format: Format = .other,
     heap_src: bool = false, // Whether the src string has been heap-allocated
+    style: TextStyle = .{}, // The style of the surrounding text (inherited by 'alt')
 
     pub const Format = enum(u8) {
         /// PNG file that can be directly sent to the terminal with the Kitty Graphics Protocol

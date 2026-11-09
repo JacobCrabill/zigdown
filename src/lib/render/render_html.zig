@@ -244,7 +244,9 @@ pub const HtmlRenderer = struct {
         if (h.level == 1) {
             self.write("<div class=\"title\">");
         }
-        self.print("<h{d} id=\"{s}\">", .{ h.level, id_s });
+        self.print("<h{d} id=\"", .{h.level});
+        self.writeHtmlEncode(id_s);
+        self.write("\">");
         for (leaf.inlines.items) |item| {
             try self.renderInline(item);
         }
@@ -379,7 +381,9 @@ pub const HtmlRenderer = struct {
     }
 
     fn renderAutolink(self: *Self, link: inls.Autolink) !void {
-        self.print("<a href=\"{s}\">", .{link.url});
+        self.write("<a href=\"");
+        self.writeHtmlEncode(link.url);
+        self.write("\">");
         self.writeHtmlEncode(link.url);
         self.write("</a>");
     }
@@ -441,7 +445,9 @@ pub const HtmlRenderer = struct {
     }
 
     fn renderLink(self: *Self, link: inls.Link) !void {
-        self.print("<a href=\"{s}\">", .{link.url});
+        self.write("<a href=\"");
+        self.writeHtmlEncode(link.url);
+        self.write("\">");
         for (link.text.items) |text| {
             try self.renderText(text);
         }
@@ -450,21 +456,26 @@ pub const HtmlRenderer = struct {
 
     fn renderImage(self: *Self, image: inls.Image) !void {
         // Check for an HTML-supported video file (mp4 or ogg) instead of an image
-        const video_template =
-            \\<video controls class="image">
-            \\  <source src="{s}" type="video/{s}">
-            \\  Your browser does not support the `<video>` tag.
-            \\</video>
-        ;
-        if (std.mem.endsWith(u8, image.src, ".mp4")) {
-            self.print(video_template, .{ image.src, "mp4" });
-        } else if (std.mem.endsWith(u8, image.src, ".ogg")) {
-            self.print(video_template, .{ image.src, "ogg" });
+        const video_ext: ?[]const u8 = if (std.mem.endsWith(u8, image.src, ".mp4"))
+            "mp4"
+        else if (std.mem.endsWith(u8, image.src, ".ogg"))
+            "ogg"
+        else
+            null;
+
+        if (video_ext) |ext| {
+            self.write("<video controls class=\"image\">\n  <source src=\"");
+            self.writeHtmlEncode(image.src);
+            self.print("\" type=\"video/{s}\">\n", .{ext});
+            self.write("  Your browser does not support the `&lt;video&gt;` tag.\n</video>");
         } else {
             // Just a normal image
-            self.print("<img src=\"{s}\" class=\"image\" alt=\"", .{image.src});
+            self.write("<img src=\"");
+            self.writeHtmlEncode(image.src);
+            self.write("\" class=\"image\" alt=\"");
+            // The alt attribute is plain text; we can't apply styling tags within it
             for (image.alt.items) |text| {
-                try self.renderText(text);
+                self.writeHtmlEncode(text.text);
             }
             self.write("\">");
         }
@@ -500,4 +511,34 @@ pub const HtmlRenderer = struct {
 fn isBreak(block: *const Block) bool {
     if (!block.isLeaf()) return false;
     return block.Leaf.content == .Break;
+}
+
+//////////////////////////////////////////////////////////
+// Tests
+//////////////////////////////////////////////////////////
+
+test "HtmlRenderer encodes text and attribute values" {
+    const alloc = std.testing.allocator;
+    const io = std.testing.io;
+
+    const input =
+        \\Say "hi" & bye ![a "q" alt](i"x.png) [**t**](http://x.com/?a=1&b="2")
+    ;
+    const expected =
+        \\<p>Say &quot;hi&quot; &amp; bye <img src="i&quot;x.png" class="image" alt="a &quot;q&quot; alt"> <a href="http://x.com/?a=1&amp;b=&quot;2&quot;"><b>t</b></a>
+    ;
+
+    var p = @import("../parser.zig").Parser.init(alloc, .{});
+    defer p.deinit();
+    try p.parseMarkdown(input);
+
+    var writer = std.Io.Writer.Allocating.init(alloc);
+    defer writer.deinit();
+
+    var r = HtmlRenderer.init(io, alloc, &writer.writer, .{ .body_only = true });
+    defer r.deinit();
+    try r.renderBlock(p.document);
+
+    const out = std.mem.trim(u8, writer.writer.buffered(), " \n");
+    try std.testing.expect(std.mem.indexOf(u8, out, expected) != null);
 }

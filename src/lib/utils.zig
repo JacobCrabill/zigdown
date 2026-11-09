@@ -539,8 +539,9 @@ fn getListItemForHeading(io: std.Io, alloc: Allocator, H: leaves.Heading, depth:
     var block = Block.initContainer(alloc, .ListItem, depth);
     var text = Block.initLeaf(alloc, .Paragraph, depth);
 
-    // HTML-encode the text and also create a URI string from it
-    const new_text = try htmlEncode(alloc, H.text);
+    // Copy the text and also create a URI string from it.
+    // Note: Any output-specific encoding (e.g. HTML) is left to the renderer.
+    const new_text = try alloc.dupe(u8, H.text);
     const url = try pathToUri(io, alloc, H.text, .{ .replace_whitespace = true, .fragment = true, .lowercase = true });
 
     // Create the Link object
@@ -659,13 +660,11 @@ pub fn pathToUri(io: std.Io, alloc: Allocator, in_path: []const u8, opts: UriOpt
         .fragment = null,
     };
 
-    const uri_s = if (opts.fragment)
+    // Note: Any output-specific encoding (e.g. HTML) is left to the caller.
+    return if (opts.fragment)
         try std.fmt.allocPrint(alloc, "#{f}", .{uri.fmt(.{ .path = true })})
     else
         try std.fmt.allocPrint(alloc, "{f}", .{uri.fmt(.{ .path = true })});
-    defer alloc.free(uri_s);
-
-    return try htmlEncode(alloc, uri_s);
 }
 
 test pathToUri {
@@ -784,8 +783,8 @@ pub fn toKebab(comptime string: []const u8) []const u8 {
     return kebab;
 }
 
-/// Characters which must be HTML-encoded
-pub const html_chars: []const u8 = "<>";
+/// Characters which must be HTML-encoded (in text content and in quoted attribute values)
+pub const html_chars: []const u8 = "<>&\"";
 
 /// HTML-encode the given string to a new heap-allocated string.
 pub fn htmlEncode(alloc: Allocator, bytes: []const u8) ![]const u8 {
@@ -794,6 +793,7 @@ pub fn htmlEncode(alloc: Allocator, bytes: []const u8) ![]const u8 {
         switch (c) {
             '<', '>' => new_size += 4,
             '&' => new_size += 5,
+            '"' => new_size += 6,
             else => new_size += 1,
         }
     }
@@ -805,6 +805,7 @@ pub fn htmlEncode(alloc: Allocator, bytes: []const u8) ![]const u8 {
             '<' => out.appendSliceAssumeCapacity("&lt;"),
             '>' => out.appendSliceAssumeCapacity("&gt;"),
             '&' => out.appendSliceAssumeCapacity("&amp;"),
+            '"' => out.appendSliceAssumeCapacity("&quot;"),
             else => out.appendAssumeCapacity(c),
         }
     }
@@ -821,6 +822,7 @@ test htmlEncode {
         .{ .in = "<hi", .out = "&lt;hi" },
         .{ .in = "<hi>", .out = "&lt;hi&gt;" },
         .{ .in = "foo&bar", .out = "foo&amp;bar" },
+        .{ .in = "say \"hi\"", .out = "say &quot;hi&quot;" },
     };
 
     const alloc = std.testing.allocator;
