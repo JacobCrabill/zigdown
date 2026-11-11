@@ -41,13 +41,6 @@
             .hash = "zlua-0.1.0-hGRpC8yYBQAtI5hy60lb1vK9Tc7s-Ouu0aMFe2Kdc3_s",
             .lazy = true,
         },
-        // Needed in order for ziglua to build luajit.
-        // It seems it is impossible for the Zig build system to fetch lazy dependencies of lazy dependencies?!?!
-        .luajit = .{
-            .url = "https://github.com/LuaJIT/LuaJIT/archive/c525bcb9024510cad9e170e12b6209aedb330f83.tar.gz",
-            .hash = "N-V-__8AACcgQgCuLYTPzCp6pnBmFJHyG77RAtM13hjOfTaG",
-            .lazy = true,
-        },
 
         // Individual TreeSitter language parsers
         .tree_sitter_bash = .{

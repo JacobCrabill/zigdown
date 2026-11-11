@@ -131,18 +131,7 @@ pub fn build(b: *std.Build) !void {
             .lang = .luajit,
             .library_name = "lua",
         });
-        if (ziglua_opt == null) return; // This will then go and fetch the dependency
-
-        // TODO: Zig's build system appears to have a bug where it refuses to fetch needed
-        // lazy dependencies of lazy dependencies.
-        // To fix the ziglua build, we must directly reference and use its luajit lazy dependency
-        // so that ziglua will actually build luajit.
-        const luajit = b.lazyDependency("luajit", .{
-            .optimize = optimize,
-            .target = target,
-        }) orelse return;
-
-        const ziglua = ziglua_opt.?;
+        const ziglua = ziglua_opt orelse return; // This will then go and fetch the dependency
         const ziglua_dep = Dependency{ .name = "luajit", .module = ziglua.module("zlua") };
 
         // Compile Zigdown as a Lua module compatible with Neovim / LuaJIT 5.1
@@ -171,7 +160,8 @@ pub fn build(b: *std.Build) !void {
             .target = target,
             .optimize = optimize,
         });
-        lua_translator.addIncludePath(luajit.builder.path("src"));
+        // The LuaJIT headers are installed alongside ziglua's compiled "lua" artifact
+        lua_translator.addIncludePath(ziglua.artifact("lua").getEmittedIncludeTree());
         lua_mod.root_module.addImport("lua.h", lua_translator.mod);
 
         b.installArtifact(lua_mod);
